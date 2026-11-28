@@ -126,6 +126,28 @@ describe('/link on Discord', () => {
     expect(replyText(interaction)).toContain('was **Steve**');
   });
 
+  it('tells the server right away so the new player gets the registered hotbar', async () => {
+    const interaction = interactionWith(linkCodes.create('Steve'));
+    mockFindOne.mockReturnValue(query(null));
+    mockFindOneAndUpdate.mockReturnValue(query(null));
+    const ws = { send: jest.fn() };
+
+    await link(interaction, ws as any);
+
+    expect(ws.send).toHaveBeenCalledWith({ type: 'player_linked', igns: ['Steve'] });
+  });
+
+  it('tells the server about the old name too when someone moves names', async () => {
+    const interaction = interactionWith(linkCodes.create('Steve2'));
+    mockFindOne.mockReturnValue(query(null));
+    mockFindOneAndUpdate.mockReturnValue(query({ ign: 'Steve' }));
+    const ws = { send: jest.fn() };
+
+    await link(interaction, ws as any);
+
+    expect(ws.send).toHaveBeenCalledWith({ type: 'player_linked', igns: ['Steve2', 'Steve'] });
+  });
+
   it("won't take a name someone else already linked", async () => {
     const interaction = interactionWith(linkCodes.create('Steve'));
     mockFindOne.mockReturnValue(query({ discordId: 'other' }));

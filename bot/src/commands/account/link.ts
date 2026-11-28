@@ -11,7 +11,7 @@ import { linkCodes } from '../../services/LinkCodes';
 
 const { errorEmbed, successEmbed } = embedsFor('Player');
 
-export async function link(interaction: ChatInputCommandInteraction, _wsManager?: WebSocketManager) {
+export async function link(interaction: ChatInputCommandInteraction, wsManager?: WebSocketManager) {
   const discordId = interaction.user.id;
   const claim = linkCodes.claim(interaction.options.getString('code', true), discordId);
   if ('error' in claim) {
@@ -41,6 +41,7 @@ export async function link(interaction: ChatInputCommandInteraction, _wsManager?
     if (!previous) {
       await User.create({ discordId, ign });
     }
+    wsManager?.send({ type: 'player_linked', igns: previous ? [ign, previous.ign] : [ign] });
     await safeFix(interaction.guild, discordId);
 
     await recordAudit({
