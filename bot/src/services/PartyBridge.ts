@@ -143,6 +143,8 @@ export class PartyBridge {
         case 'list':
         case 'info':
           return await this.list(msg, me);
+        case 'create':
+          return await this.create(msg, me);
         case 'invite':
           return await this.invite(msg, me, guild);
         case 'accept':
@@ -189,6 +191,15 @@ export class PartyBridge {
       return;
     }
     this.reply(msg, true, '', { party: await this.view(party) });
+  }
+
+  private async create(msg: PartyCommandPayload, me: UserLite): Promise<void> {
+    const created = await PartyService.createParty(me.discordId, { isPrivate: true });
+    if (!created.success || !created.party) {
+      this.reply(msg, false, PartyBridge.why(created.error));
+      return;
+    }
+    this.reply(msg, true, 'Party created! Invite players with /party invite <name>.');
   }
 
   private async invite(msg: PartyCommandPayload, me: UserLite, guild: Guild): Promise<void> {

@@ -2,6 +2,7 @@ const mockStartPrivateGame = jest.fn();
 const mockStartDuel = jest.fn();
 const mockValidatePartyAccess = jest.fn();
 const mockSetAutoWarp = jest.fn();
+const mockCreateParty = jest.fn();
 
 const USERS: Record<string, { discordId: string; ign: string; partyId: string }> = {
   alpha: { discordId: 'a', ign: 'Alpha', partyId: 'P1' },
@@ -34,6 +35,7 @@ jest.mock('../src/services/PartyService', () => ({
   PartyService: {
     validatePartyAccess: (...args: unknown[]) => mockValidatePartyAccess(...args),
     setAutoWarp: (...args: unknown[]) => mockSetAutoWarp(...args),
+    createParty: (...args: unknown[]) => mockCreateParty(...args),
   },
 }));
 jest.mock('../src/services/PrivateGameService', () => ({
@@ -134,5 +136,26 @@ describe('in-game private games', () => {
     const accepted = sent().find(m => m.type === 'party_result' && m.request_id === 'r4');
     expect(accepted).toMatchObject({ ok: true, message: 'Duel accepted! The game on Duo is starting.' });
     expect(accepted.game_id).toBeUndefined();
+  });
+});
+
+describe('in-game /party create', () => {
+  it('makes an invite-only party led by the player', async () => {
+    const { bridge, sent } = setup();
+    mockCreateParty.mockResolvedValue({ success: true, party: { partyId: 'P9', leader: 'a', members: ['a'] } });
+    await bridge.handle({ type: 'party_command', request_id: 'c1', ign: 'Alpha', action: 'create' });
+    expect(mockCreateParty).toHaveBeenCalledWith('a', { isPrivate: true });
+    expect(sent().find(m => m.type === 'party_result')).toMatchObject({
+      request_id: 'c1', ok: true, message: 'Party created! Invite players with /party invite <name>.',
+    });
+  });
+
+  it('says so when the player is already in a party', async () => {
+    const { bridge, sent } = setup();
+    mockCreateParty.mockResolvedValue({ success: false, error: 'Already in a party' });
+    await bridge.handle({ type: 'party_command', request_id: 'c2', ign: 'Alpha', action: 'create' });
+    expect(sent().find(m => m.type === 'party_result')).toMatchObject({
+      ok: false, message: "You're already in a party. Leave it first (/party leave).",
+    });
   });
 });
