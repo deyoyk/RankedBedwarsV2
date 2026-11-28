@@ -23,7 +23,27 @@ jest.mock('../src/services/PrivateGameService', () => ({
   },
 }));
 
+jest.mock('../src/models/User', () => ({
+  __esModule: true,
+  default: {
+    find: jest.fn(() => ({
+      select: () => ({
+        lean: () => Promise.resolve([
+          { discordId: '123456789012345678', ign: 'Leader', elo: 1500 },
+          { discordId: 'b', ign: 'Bee', elo: 1400 },
+          { discordId: 'c', ign: 'Cee', elo: 1300 },
+          { discordId: 'd', ign: 'Dee', elo: 1200 },
+        ]),
+      }),
+    })),
+  },
+}));
+jest.mock('../src/models/Party', () => ({ __esModule: true, default: { updateOne: jest.fn().mockResolvedValue({}) } }));
+
+import { MessageFlags } from 'discord.js';
 import { party } from '../src/commands/queue/party';
+import { handlePrivateLobbyInteraction } from '../src/services/PrivateLobby';
+import Party from '../src/models/Party';
 import { PartyService } from '../src/services/PartyService';
 import { PrivateGameService } from '../src/services/PrivateGameService';
 
@@ -32,6 +52,7 @@ const startPrivateGame = PrivateGameService.startPrivateGame as jest.Mock;
 const cancelPrivateGame = PrivateGameService.cancelPrivateGame as jest.Mock;
 
 const UID = '123456789012345678';
+const PartyModel = Party as unknown as { updateOne: jest.Mock };
 
 function partyDocument() {
   return {
@@ -79,21 +100,31 @@ function interaction(action = 'private', argsString?: string) {
         getUser: () => null,
       },
       reply: jest.fn().mockResolvedValue(message),
+      fetchReply: jest.fn().mockResolvedValue({ channelId: 'channel-1', id: 'message-1' }),
     } as any,
   };
 }
 
 function ws() {
-  return { getGameManager: jest.fn() } as any;
+  return {
+    getGameManager: jest.fn(),
+    getAllMaps: jest.fn(() => [{ name: 'Aquarium', teams: ['RED', 'BLUE'], team_size: 4 }]),
+    setGlobalHandler: jest.fn(),
+    hostPrivateGame: jest.fn().mockResolvedValue({ ok: true, requestId: 'pg_1', message: 'ok', players: [], missing: [] }),
+  } as any;
+}
+
+function customIds(target: any): string[] {
+  const json = JSON.stringify(target.reply.mock.calls[0][0].components.map((c: any) => c.toJSON()));
+  return [...json.matchAll(/"custom_id":"([^"]+)"/g)].map(m => m[1]);
+}
+
+function select(customId: string, values: string[]) {
+  return { ...click(customId), values } as any;
 }
 
 function replyText(target: any): string {
   return JSON.stringify(target.reply.mock.calls);
-}
-
-function buttonIds(target: any): string[] {
-  const row = target.reply.mock.calls[0][0].components[0];
-  return row.components.map((button: any) => button.data.custom_id);
 }
 
 function click(customId: string, userId = UID) {
@@ -112,93 +143,58 @@ describe('party private game command', () => {
     validatePartyAccess.mockResolvedValue({ isValid: true, party: partyDocument() });
   });
 
-  it('shows a confirmation prompt instead of starting immediately', async () => {
-    const { target } = interaction('private', 'Quad');
+  it('opens the private game box on the map step instead of starting straight away', async () => {
+    const { target } = interaction();
 
     await party(target, ws());
 
     expect(startPrivateGame).not.toHaveBeenCalled();
-    const text = replyText(target);
-    expect(text).toContain('Confirm Private Game');
-    expect(text).toContain('Quad');
-    expect(text).toContain('Only the party leader can confirm this game.');
+    const sent = target.reply.mock.calls[0][0];
+    expect(sent.flags).toBe(MessageFlags.IsComponentsV2);
+    expect(JSON.stringify(sent.components.map((c: any) => c.toJSON()))).toContain('pick a map');
   });
 
-  it('starts the private game after the leader confirms', async () => {
-    startPrivateGame.mockResolvedValue({
-      success: true,
-      message: 'Private game on Quad is starting.',
-      map: 'Quad',
-      players: ['Alpha', 'Bravo', 'Charlie'],
-      missing: ['Delta'],
-    });
+  it('sends the picked teams with fixed teams on Start and remembers them for next time', async () => {
+    const { target } = interaction();
     const manager = ws();
-    const { target, collector } = interaction('private', 'Quad');
+    await party(target, manager);
+    const boxId = customIds(target)[0].split(':')[1];
+
+    await handlePrivateLobbyInteraction(select(`pvt:${boxId}:map`, ['Aquarium']));
+    const start = click(`pvt:${boxId}:start`);
+    await handlePrivateLobbyInteraction(start);
+
+    expect(manager.hostPrivateGame).toHaveBeenCalledWith({
+      map: 'Aquarium', teams: [['Leader', 'Cee'], ['Bee', 'Dee']], fixedTeams: true,
+    });
+    expect(PartyModel.updateOne).toHaveBeenCalledWith({ partyId: 'PARTY1' }, expect.objectContaining({
+      $set: { lastPrivate: { members: [UID, 'b', 'c', 'd'], map: 'Aquarium', teams: [[UID, 'c'], ['b', 'd']] } },
+    }));
+    expect(JSON.stringify(start.editReply.mock.calls[0][0].components.map((c: any) => c.toJSON()))).toContain('getting everyone in');
+  });
+
+  it('only lets the party leader click', async () => {
+    const { target } = interaction();
+    await party(target, ws());
+    const boxId = customIds(target)[0].split(':')[1];
+
+    const stranger = click(`pvt:${boxId}:random`, 'someone-else');
+    await handlePrivateLobbyInteraction(stranger);
+
+    expect(stranger.update).not.toHaveBeenCalled();
+    expect(JSON.stringify(stranger.reply.mock.calls)).toContain('Only the party leader');
+  });
+
+  it('says so when no map on the server holds the party', async () => {
+    const { target } = interaction();
+    const manager = ws();
+    manager.getAllMaps.mockReturnValue([{ name: 'Duo', teams: ['RED', 'BLUE'], team_size: 1 }]);
 
     await party(target, manager);
-    const confirmId = buttonIds(target).find(id => id.startsWith('private_confirm_'))!;
-    const button = click(confirmId);
-    await collector.handlers.collect(button);
 
-    expect(startPrivateGame).toHaveBeenCalledWith(UID, manager, { map: 'Quad' });
-    expect(button.update).toHaveBeenCalled();
-    const text = JSON.stringify(button.editReply.mock.calls);
-    expect(text).toContain('Private game on Quad is starting.');
-    expect(text).toContain('Alpha, Bravo, Charlie');
-    expect(text).toContain('Not on the server');
-    expect(text).toContain('Delta');
-    expect(text).not.toMatch(/#\d/);
-    expect(collector.stop).toHaveBeenCalledWith('started');
+    expect(replyText(target)).toContain('No map on the server has room for 4 players');
   });
 
-  it('does not start when the leader cancels the confirmation', async () => {
-    const { target, collector } = interaction('private');
-
-    await party(target, ws());
-    const cancelId = buttonIds(target).find(id => id.startsWith('private_cancel_'))!;
-    const button = click(cancelId);
-    await collector.handlers.collect(button);
-
-    expect(startPrivateGame).not.toHaveBeenCalled();
-    expect(button.update).toHaveBeenCalled();
-    expect(JSON.stringify(button.update.mock.calls)).toContain('Private game creation cancelled');
-    expect(collector.stop).toHaveBeenCalledWith('cancelled');
-  });
-
-  it('rejects confirmation clicks from non-leaders', async () => {
-    const { target, collector } = interaction('private');
-
-    await party(target, ws());
-    const confirmId = buttonIds(target).find(id => id.startsWith('private_confirm_'))!;
-    const button = click(confirmId, '999999999999999999');
-    await collector.handlers.collect(button);
-
-    expect(startPrivateGame).not.toHaveBeenCalled();
-    expect(button.reply).toHaveBeenCalled();
-    expect(JSON.stringify(button.reply.mock.calls)).toContain('Only the party leader');
-  });
-
-  it('surfaces private game creation failures after confirmation', async () => {
-    startPrivateGame.mockResolvedValue({ success: false, message: 'Party members already in a queue: A' });
-    const { target, collector } = interaction('private');
-
-    await party(target, ws());
-    const confirmId = buttonIds(target).find(id => id.startsWith('private_confirm_'))!;
-    const button = click(confirmId);
-    await collector.handlers.collect(button);
-
-    expect(JSON.stringify(button.editReply.mock.calls)).toContain('Party members already in a queue: A');
-  });
-
-  it('expires the confirmation when nobody responds', async () => {
-    const { target, collector, message } = interaction('private');
-
-    await party(target, ws());
-    await collector.handlers.end([], 'time');
-
-    expect(message.edit).toHaveBeenCalled();
-    expect(JSON.stringify(message.edit.mock.calls)).toContain('confirmation has expired');
-  });
 
   it('requires the game service to be available', async () => {
     const { target } = interaction();

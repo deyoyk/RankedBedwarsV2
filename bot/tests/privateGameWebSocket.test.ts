@@ -129,7 +129,15 @@ describe('host_private_game', () => {
       type: 'host_private_game_result', request_id: request.request_id, ok: true,
       message: 'Hosting on Quad', map: 'Quad', players: ['A', 'B'], missing: ['C'],
     }));
-    await expect(pending).resolves.toEqual({ ok: true, message: 'Hosting on Quad', map: 'Quad', players: ['A', 'B'], missing: ['C'] });
+    await expect(pending).resolves.toEqual({
+      ok: true, requestId: request.request_id, message: 'Hosting on Quad', map: 'Quad', players: ['A', 'B'], missing: ['C'],
+    });
+  });
+
+  it('asks for fixed teams when the teams were picked on Discord', async () => {
+    const ws = await linked();
+    void ws.hostPrivateGame({ map: 'Archway', teams: [['A'], [], ['B']], fixedTeams: true });
+    expect(sent(ws)[0]).toMatchObject({ map: 'Archway', teams: [['A'], [], ['B']], fixed_teams: true });
   });
 
   it('sends duel teams instead of players', async () => {

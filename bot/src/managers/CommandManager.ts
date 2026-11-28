@@ -13,6 +13,7 @@ import { addelo } from '../commands/account/addelo';
 import { forceregister } from '../commands/account/forceregister';
 import { forcerename } from '../commands/account/forcerename';
 import { party } from '../commands/queue/party';
+import { handlePrivateLobbyInteraction, isPrivateLobbyInteraction } from '../services/PrivateLobby';
 import { score } from '../commands/scoring/score';
 import { voidGame } from '../commands/scoring/void';
 import { getMaxBedBreakersPerGame, getMaxMvpsPerGame } from '../utils/scoringLimits';
@@ -114,6 +115,11 @@ export class CommandManager {
           return;
         }
 
+
+        if ((interaction.isButton() || interaction.isStringSelectMenu()) && isPrivateLobbyInteraction(interaction.customId)) {
+          await handlePrivateLobbyInteraction(interaction);
+          return;
+        }
 
         if (interaction.isStringSelectMenu() && interaction.customId.startsWith('help_category')) {
           await handleHelpMenu(interaction);

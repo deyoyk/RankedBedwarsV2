@@ -1,10 +1,11 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChatInputCommandInteraction, ComponentType, Guild, Message, MessageFlags } from 'discord.js';
+import { ChatInputCommandInteraction, ComponentType, Guild, Message, MessageFlags } from 'discord.js';
 import type { WebSocketManager } from '../../websocket/WebSocketManager';
 import { embedsFor } from '../../utils/betterembed';
-import { commandErrorDetails, replyCommandError } from '../../utils/errorReporter';
+import { replyCommandError } from '../../utils/errorReporter';
 import { safeReply } from '../../utils/safeReply';
 import { type PartyDocument, PartyService } from '../../services/PartyService';
 import { PrivateGameService } from '../../services/PrivateGameService';
+import { openPrivateLobby } from '../../services/PrivateLobby';
 
 const { betterEmbed, errorEmbed, successEmbed, themedFrom } = embedsFor('Party');
 
@@ -70,8 +71,12 @@ export async function party(interaction: ChatInputCommandInteraction, wsManager?
         break;
       }
       case 'private': {
-        const map = interaction.options.getString('map');
-        await handleStartPrivateGame(interaction, userId, wsManager, map ? map.split(/\s+/) : undefined);
+        if (!wsManager) {
+          await safeReply(interaction, errorEmbed('The game service is not ready yet. Please try again shortly.', 'Private Game Error'));
+          break;
+        }
+        const problem = await openPrivateLobby(interaction, wsManager, interaction.options.getString('map') ?? undefined);
+        if (problem) await safeReply(interaction, errorEmbed(problem, 'Private Game Error'));
         break;
       }
       case 'cancel':
@@ -350,140 +355,6 @@ async function handleJoinParty(interaction: ChatInputCommandInteraction, userId:
     [{ name: 'Members', value: result.party!.members.map((id: string) => `<@${id}>`).join(', '), inline: false }]
   );
   await safeReply(interaction, { embeds: [embedObj.builder] });
-}
-
-async function handleStartPrivateGame(
-  interaction: ChatInputCommandInteraction,
-  userId: string,
-  wsManager?: WebSocketManager,
-  args?: string[],
-) {
-  if (!wsManager) {
-    await safeReply(interaction, errorEmbed('The game service is not ready yet. Please try again shortly.', 'Private Game Error'));
-    return;
-  }
-
-  const validation = await PartyService.validatePartyAccess(userId, true);
-  if (!validation.isValid || !validation.party) {
-    await safeReply(interaction, errorEmbed(validation.error || 'Not in a party', 'Private Game Error'));
-    return;
-  }
-
-  const party = validation.party;
-  const map = args?.length ? args.join(' ').trim() : '';
-  const nonce = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-  const confirmId = `private_confirm_${userId}_${nonce}`;
-  const cancelId = `private_cancel_${userId}_${nonce}`;
-
-  const confirmEmbed = betterEmbed('Review the private game details below. Only the party leader can confirm this game.', 'warning', 'Confirm Private Game');
-  confirmEmbed.builder.addFields(
-    { name: 'Party ID', value: party.partyId, inline: true },
-    { name: 'Leader', value: `<@${party.leader}>`, inline: true },
-    { name: 'Members', value: party.members.map((id: string) => `<@${id}>`).join('\n'), inline: false },
-    { name: 'Map', value: map || 'Random eligible map', inline: true },
-    { name: 'Mode', value: 'Private game on the server (not counted)', inline: true },
-  );
-
-  const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-    new ButtonBuilder()
-      .setCustomId(confirmId)
-      .setLabel('Confirm')
-      .setStyle(ButtonStyle.Success),
-    new ButtonBuilder()
-      .setCustomId(cancelId)
-      .setLabel('Cancel')
-      .setStyle(ButtonStyle.Danger),
-  );
-
-  const message = await safeReply(interaction, {
-    embeds: [confirmEmbed.builder],
-    components: [row],
-  });
-  if (!message) return;
-
-  let resolved = false;
-  const collector = message.createMessageComponentCollector({
-    componentType: ComponentType.Button,
-    time: 2 * 60 * 1000,
-  });
-
-  collector.on('collect', async (buttonInteraction) => {
-    if (buttonInteraction.user.id !== userId) {
-      await buttonInteraction.reply({
-        embeds: [errorEmbed('Only the party leader can confirm this game.', 'Private Game Error').builder],
-        flags: MessageFlags.Ephemeral,
-      }).catch(() => undefined);
-      return;
-    }
-
-    if (resolved) return;
-
-    if (buttonInteraction.customId === cancelId) {
-      resolved = true;
-      collector.stop('cancelled');
-      await buttonInteraction.update({
-        embeds: [errorEmbed('Private game creation cancelled.', 'Private Game Cancelled').builder],
-        components: [],
-      }).catch(() => undefined);
-      return;
-    }
-
-    if (buttonInteraction.customId !== confirmId) return;
-    resolved = true;
-
-    const startingEmbed = betterEmbed('Sending the game to the Minecraft server...', '#00AAAA', 'Starting Private Game');
-    startingEmbed.builder.setTimestamp();
-    await buttonInteraction.update({
-      embeds: [startingEmbed.builder],
-      components: [],
-    }).catch(() => undefined);
-
-    let result: Awaited<ReturnType<typeof PrivateGameService.startPrivateGame>>;
-    try {
-      result = await PrivateGameService.startPrivateGame(userId, wsManager, {
-        ...(map ? { map } : {}),
-      });
-    } catch (error) {
-      const { description } = commandErrorDetails('start the private game', error, '[party:privategame]');
-      await buttonInteraction.editReply({
-        embeds: [errorEmbed(description, 'Private Game Error').builder],
-      }).catch(() => undefined);
-      return;
-    }
-
-    if (!result.success) {
-      await buttonInteraction.editReply({
-        embeds: [errorEmbed(result.message || 'Could not create the private game.', 'Private Game Error').builder],
-      }).catch(() => undefined);
-      return;
-    }
-
-    const successEmbedObj = successEmbed(
-      result.message || 'Your private game is starting on the server.',
-      'Private Game Started',
-    );
-    successEmbedObj.builder.addFields(
-      { name: 'Map', value: result.map || 'Random', inline: true },
-      { name: 'Players', value: result.players?.length ? result.players.join(', ') : 'None', inline: false },
-      ...(result.missing?.length
-        ? [{ name: 'Not on the server', value: result.missing.join(', '), inline: false }]
-        : []),
-    ).setTimestamp();
-
-    await buttonInteraction.editReply({
-      content: party.members.map((id: string) => `<@${id}>`).join(' '),
-      embeds: [successEmbedObj.builder],
-    }).catch(() => undefined);
-    collector.stop('started');
-  });
-
-  collector.on('end', async (_collected, reason) => {
-    if (resolved || reason === 'cancelled' || reason === 'started') return;
-    await message.edit({
-      embeds: [errorEmbed('This private game confirmation has expired.', 'Confirmation Expired').builder],
-      components: [],
-    }).catch(() => undefined);
-  });
 }
 
 async function handleCancelPrivateGame(

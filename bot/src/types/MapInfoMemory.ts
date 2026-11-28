@@ -9,6 +9,11 @@ export interface MapInfo {
   maxplayers: number;
   locked?: boolean;
   reserved?: boolean;
+  /** The map's team colours in the order the server fills them (sent by newer servers). */
+  teams?: string[];
+  team_size?: number;
+  /** A ranked or private game found a team's bed missing on this map. */
+  missing_bed?: boolean;
 }
 
 export interface MapsJsonPayload {

@@ -13,6 +13,8 @@ interface IParty extends Document {
   /** /party autowarp: when the leader joins a queue VC, members in voice are moved there too. */
   autoWarp: boolean;
   description: string;
+  /** The last Discord private game: who played, on which map, and the teams, so the next one starts the same. */
+  lastPrivate?: { members: string[]; map: string; teams: string[][] };
 }
 
 const PartySchema: Schema = new Schema({
@@ -25,7 +27,11 @@ const PartySchema: Schema = new Schema({
   isPrivate: { type: Boolean, default: false },
   privateGames: { type: Boolean, default: false },
   autoWarp: { type: Boolean, default: false },
-  description: { type: String, default: '' }
+  description: { type: String, default: '' },
+  lastPrivate: {
+    type: new Schema({ members: [String], map: String, teams: [[String]] }, { _id: false }),
+    default: undefined,
+  }
 });
 
 PartySchema.index({ lastActiveTime: 1 });

@@ -366,10 +366,14 @@ export interface HostPrivateGameRequest {
   map?: string;
   players?: string[];
   teams?: string[][];
+  /** Teams picked on Discord: the server puts the n-th team on the map's n-th colour, with no team selector. */
+  fixedTeams?: boolean;
 }
 
 export interface HostPrivateGameResult {
   ok: boolean;
+  /** Matches the private_game_update messages the server sends for this game. */
+  requestId?: string;
   message: string;
   map?: string;
   players: string[];
@@ -1368,6 +1372,7 @@ export class WebSocketManager {
     const names = (list: unknown) => Array.isArray(list) ? list.filter((n): n is string => typeof n === 'string') : [];
     callback({
       ok: msg.ok === true,
+      requestId,
       message: typeof msg.message === 'string' ? msg.message : '',
       map: typeof msg.map === 'string' && msg.map ? msg.map : undefined,
       players: names(msg.players),
@@ -1404,6 +1409,7 @@ export class WebSocketManager {
         request_id: requestId,
         map: request.map?.trim() || 'random',
         ...(request.teams ? { teams: request.teams } : { players: request.players ?? [] }),
+        ...(request.fixedTeams ? { fixed_teams: true } : {}),
       });
     });
   }
