@@ -45,7 +45,7 @@ const DUEL_TIMEOUT_MS = 2 * 60 * 1000;
 
 export class PartyBridge {
   /** The challenged party -> who challenged it. */
-  private readonly duels = new Map<string, { fromPartyId: string; expiresAt: number }>();
+  private readonly duels = new Map<string, { fromPartyId: string; expiresAt: number; map?: string }>();
 
   constructor(private readonly client: Client, private readonly ws: WebSocketManager) {}
 
@@ -502,7 +502,8 @@ export class PartyBridge {
     const incoming = this.duels.get(mine.partyId);
     if (incoming && incoming.fromPartyId === theirs.partyId && incoming.expiresAt >= now) {
       this.duels.delete(mine.partyId);
-      const map = (msg.map || '').trim();
+      const picked = (msg.map || incoming.map || '').trim();
+      const map = picked.toLowerCase() === 'random' ? '' : picked;
       const result = await PrivateGameService.startDuel(theirs.partyId, mine.partyId, this.ws, map ? { map } : {});
       if (!result.success) {
         this.reply(msg, false, result.message || 'Could not start the duel.');
@@ -521,17 +522,19 @@ export class PartyBridge {
       this.reply(msg, false, `Your parties are different sizes (${mine.members.length} vs ${theirs.members.length}).`);
       return;
     }
-    this.duels.set(theirs.partyId, { fromPartyId: mine.partyId, expiresAt: now + DUEL_TIMEOUT_MS });
+    const chosen = (msg.map || '').trim();
+    const where = !chosen ? '' : chosen.toLowerCase() === 'random' ? ' on a random map' : ` on ${chosen}`;
+    this.duels.set(theirs.partyId, { fromPartyId: mine.partyId, expiresAt: now + DUEL_TIMEOUT_MS, ...(chosen ? { map: chosen } : {}) });
     const names = await this.ignsOf([theirs.leader]);
     const leaderIgn = names.get(theirs.leader) || '';
-    this.reply(msg, true, `Duel request sent to ${leaderIgn}'s party. It runs out in 2 minutes.`);
-    await this.notify(mine.members, `${me.ign} challenged ${leaderIgn}'s party to a duel.`, me.ign);
+    this.reply(msg, true, `Duel request sent to ${leaderIgn}'s party${where}. It runs out in 2 minutes.`);
+    await this.notify(mine.members, `${me.ign} challenged ${leaderIgn}'s party to a duel${where}.`, me.ign);
     if (leaderIgn && await this.isInGame(leaderIgn)) {
-      this.ws.send({ type: 'party_duel', ign: leaderIgn, from: me.ign, size: mine.members.length });
+      this.ws.send({ type: 'party_duel', ign: leaderIgn, from: me.ign, size: mine.members.length, ...(chosen ? { map: chosen } : {}) });
     } else {
       const embed = themedEmbed('warning')
         .setTitle('Duel Request')
-        .setDescription(`<@${theirs.leader}>, **${me.ign}**'s party (${mine.members.length}) challenged yours to a private game.`)
+        .setDescription(`<@${theirs.leader}>, **${me.ign}**'s party (${mine.members.length}) challenged yours to a private game${where}.`)
         .addFields({ name: 'Accept', value: `Join the server and type \`/party duel ${me.ign}\` within 2 minutes.` });
       await postIn(this.client, botCommandsChannelId(), {
         content: `<@${theirs.leader}>`,

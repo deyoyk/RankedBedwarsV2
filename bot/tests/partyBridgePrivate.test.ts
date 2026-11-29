@@ -137,6 +137,30 @@ describe('in-game private games', () => {
     expect(accepted).toMatchObject({ ok: true, message: 'Duel accepted! The game on Duo is starting.' });
     expect(accepted.game_id).toBeUndefined();
   });
+
+  it("a challenge carries the challenger's map, and accepting plays on it", async () => {
+    const { bridge, sent } = setup();
+    mockStartDuel.mockResolvedValue({ success: true, map: 'Aquarium', players: [], missing: [] });
+
+    await bridge.handle({ type: 'party_command', request_id: 'm1', ign: 'Alpha', action: 'duel', target: 'Charlie', map: 'Aquarium' });
+    expect(sent()).toContainEqual(expect.objectContaining({ type: 'party_duel', ign: 'Charlie', from: 'Alpha', map: 'Aquarium' }));
+    expect(sent().find(m => m.request_id === 'm1')).toMatchObject({ ok: true, message: expect.stringContaining('on Aquarium') });
+
+    await bridge.handle({ type: 'party_command', request_id: 'm2', ign: 'Charlie', action: 'duel', target: 'Alpha' });
+
+    expect(mockStartDuel).toHaveBeenCalledWith('P1', 'P2', expect.anything(), { map: 'Aquarium' });
+  });
+
+  it('a random pick by the challenger starts the duel on any map', async () => {
+    const { bridge, sent } = setup();
+    mockStartDuel.mockResolvedValue({ success: true, map: 'Duo', players: [], missing: [] });
+
+    await bridge.handle({ type: 'party_command', request_id: 'm3', ign: 'Alpha', action: 'duel', target: 'Charlie', map: 'random' });
+    expect(sent()).toContainEqual(expect.objectContaining({ type: 'party_duel', map: 'random' }));
+    await bridge.handle({ type: 'party_command', request_id: 'm4', ign: 'Charlie', action: 'duel', target: 'Alpha', map: 'random' });
+
+    expect(mockStartDuel).toHaveBeenCalledWith('P1', 'P2', expect.anything(), {});
+  });
 });
 
 describe('in-game /party create', () => {
