@@ -347,6 +347,9 @@ export class CommandManager {
       sub('private', 'Start an unranked private game with your party', [
         { name: 'map', description: 'Map to play (leave empty for a random one)', type: 3, required: false } as ApplicationCommandOptionData
       ]),
+      sub('duel', 'Challenge another party to a private game on a map you pick', [
+        { name: 'ign', description: 'A player in the party to challenge', type: 3, required: true } as ApplicationCommandOptionData
+      ]),
       sub('cancel', 'Cancel your party\'s private game')
     ]);
     this.reg('call', 'Let people into your game voice channel, or open and close it', call, [

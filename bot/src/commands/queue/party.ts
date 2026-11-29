@@ -6,6 +6,7 @@ import { safeReply } from '../../utils/safeReply';
 import { type PartyDocument, PartyService } from '../../services/PartyService';
 import { PrivateGameService } from '../../services/PrivateGameService';
 import { openPrivateLobby } from '../../services/PrivateLobby';
+import { openDuel } from '../../services/PartyDuel';
 
 const { betterEmbed, errorEmbed, successEmbed, themedFrom } = embedsFor('Party');
 
@@ -77,6 +78,15 @@ export async function party(interaction: ChatInputCommandInteraction, wsManager?
         }
         const problem = await openPrivateLobby(interaction, wsManager, interaction.options.getString('map') ?? undefined);
         if (problem) await safeReply(interaction, errorEmbed(problem, 'Private Game Error'));
+        break;
+      }
+      case 'duel': {
+        if (!wsManager) {
+          await safeReply(interaction, errorEmbed('The game service is not ready yet. Please try again shortly.', 'Party Duel'));
+          break;
+        }
+        const problem = await openDuel(interaction, wsManager, interaction.options.getString('ign', true));
+        if (problem) await safeReply(interaction, errorEmbed(problem, 'Party Duel'));
         break;
       }
       case 'cancel':
