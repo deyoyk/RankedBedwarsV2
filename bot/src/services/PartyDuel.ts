@@ -5,6 +5,7 @@ import {
   ChatInputCommandInteraction,
   Message,
   MessageComponentInteraction,
+  MessageFlags,
   StringSelectMenuBuilder,
 } from 'discord.js';
 import type { WebSocketManager } from '../websocket/WebSocketManager';
@@ -76,7 +77,7 @@ export async function openDuel(interaction: ChatInputCommandInteraction, ws: Web
   collector.on('collect', async (i: MessageComponentInteraction) => {
     if (i.customId === 'duel_map') {
       if (i.user.id !== challenger) {
-        await i.reply({ embeds: [errorEmbed('Only the challenging leader picks the map.', 'Party Duel').builder], ephemeral: true });
+        await i.reply({ embeds: [errorEmbed('Only the challenging leader picks the map.', 'Party Duel').builder], flags: MessageFlags.Ephemeral });
         return;
       }
       const picked = i.isStringSelectMenu() ? i.values[0] : RANDOM_MAP;
@@ -90,7 +91,7 @@ export async function openDuel(interaction: ChatInputCommandInteraction, ws: Web
       return;
     }
     if (i.user.id !== rival) {
-      await i.reply({ embeds: [errorEmbed(`Only <@${rival}> can answer this duel.`, 'Party Duel').builder], ephemeral: true });
+      await i.reply({ embeds: [errorEmbed(`Only <@${rival}> can answer this duel.`, 'Party Duel').builder], flags: MessageFlags.Ephemeral });
       return;
     }
     done = true;
